@@ -29,7 +29,9 @@ const GRANT_TYPE_REFRESH: &str = "refresh_token";
 
 const HEADER_AUTH: &str = "Authorization";
 const HEADER_CONTENT_TYPE: &str = "Content-Type";
+const HEADER_ACCEPT: &str = "Accept";
 const CONTENT_TYPE_FORM: &str = "application/x-www-form-urlencoded";
+const CONTENT_TYPE_JSON: &str = "application/json";
 const AUTH_SCHEME: &str = "Bearer";
 
 pub trait AuthRequest {
@@ -42,7 +44,8 @@ impl AuthRequest for Request {
 			.header("Origin", &ctx.base_url)
 			.header("Referer", &ctx.api_url)
 			.header("Site-Id", &ctx.site_id.to_string())
-			.header("User-Agent", USER_AGENT);
+			.header("User-Agent", USER_AGENT)
+			.header(HEADER_ACCEPT, CONTENT_TYPE_JSON);
 
 		if let Ok(token) = get_token()
 			&& let Some(access_token) = &token.access_token
@@ -66,6 +69,7 @@ impl AuthRequest for Request {
 				.header("Referer", &ctx.api_url)
 				.header("Site-Id", &ctx.site_id.to_string())
 				.header("User-Agent", USER_AGENT)
+				.header(HEADER_ACCEPT, CONTENT_TYPE_JSON)
 				.header(HEADER_AUTH, &format!("{scheme} {access_token}"))
 				.send()?);
 		}
@@ -86,7 +90,12 @@ fn get_token() -> Result<TokenResponse> {
 }
 
 pub fn is_authorized() -> bool {
-	get_token().is_ok()
+	get_token().is_ok_and(|token| {
+		token
+			.access_token
+			.as_deref()
+			.is_some_and(|access_token| !access_token.is_empty())
+	})
 }
 
 /// Retrieves the stored user ID from defaults.

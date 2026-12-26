@@ -1,4 +1,4 @@
-use crate::auth::{get_token, get_user_id, refresh_token, set_token};
+use crate::auth::{get_token, get_user_id, is_authorized, refresh_token, set_token};
 use crate::context::Context;
 use aidoku::{
 	alloc::{String, string::ToString},
@@ -194,6 +194,24 @@ fn refresh_token_no_refresh_token() {
 
 	// Cleanup
 	clear_auth_data();
+}
+
+#[aidoku_test]
+fn is_authorized_requires_non_empty_access_token() {
+	let token_json = create_test_token(Some("valid_access"), Some("refresh"), Some(3600));
+	set_token(token_json);
+	assert!(is_authorized());
+
+	let token_json = create_test_token(None, Some("refresh"), Some(3600));
+	set_token(token_json);
+	assert!(!is_authorized());
+
+	let token_json = create_test_token(Some(""), Some("refresh"), Some(3600));
+	set_token(token_json);
+	assert!(!is_authorized());
+
+	clear_auth_data();
+	assert!(!is_authorized());
 }
 
 #[aidoku_test]

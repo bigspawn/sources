@@ -1,5 +1,5 @@
 use aidoku::{
-	Chapter, HashMap, Page, PageContent,
+	AidokuError, Chapter, HashMap, Page, PageContent,
 	alloc::{String, Vec, string::ToString, vec},
 	prelude::*,
 };
@@ -74,15 +74,13 @@ pub struct LibGroupPage {
 	pub url: String,
 }
 
-#[derive(Deserialize)]
-pub struct LibGroupImageChapter {
-	pub pages: Vec<LibGroupPage>,
-}
-
-#[derive(Deserialize)]
-pub struct LibGroupTextChapter {
-	pub content: LibGroupContentType,
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct LibGroupChapterData {
+	pub pages: Option<Vec<LibGroupPage>>,
+	pub content: Option<LibGroupContentType>,
 	pub attachments: Vec<LibGroupAttachment>,
+	pub restricted_view: Option<LibGroupRestrictedView>,
 }
 
 pub enum LibGroupContentType {
@@ -137,15 +135,6 @@ pub struct LibGroupAttachment {
 	pub url: String,
 	pub name: Option<String>,
 	pub filename: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub enum LibGroupChapterData {
-	// Image chapter has "pages" field
-	Image(LibGroupImageChapter),
-	// Text chapter has "content" field (and other text-specific fields)
-	Text(LibGroupTextChapter),
 }
 
 impl Default for LibGroupContentType {
@@ -241,42 +230,216 @@ impl LibGroupChapterListItem {
 }
 
 impl LibGroupChapterData {
-	pub fn into_pages(self, ctx: &Context) -> Vec<Page> {
-		match self {
-			LibGroupChapterData::Image(chapter) => chapter.into_pages(ctx),
-			LibGroupChapterData::Text(chapter) => chapter.into_pages(ctx),
+	pub fn into_pages(self, ctx: &Context) -> aidoku::Result<Vec<Page>> {
+		if let Some(restricted) = &self.restricted_view
+			&& !restricted.is_open
+		{
+			return Err(AidokuError::message(restricted.locked_message()));
+		}
+
+		if let Some(pages) = self.pages {
+			return Ok(pages
+				.into_iter()
+				.map(|page| Page {
+					content: PageContent::url(format!(
+						"{}{}",
+						get_selected_image_server_url(ctx),
+						page.url
+					)),
+					..Default::default()
+				})
+				.collect());
+		}
+
+		if let Some(content) = self.content {
+			let markdown = match content {
+				LibGroupContentType::Html(html) => convert_html_to_markdown(&html),
+				LibGroupContentType::Model(model) => {
+					convert_model_to_markdown(&model, &self.attachments, ctx)
+				}
+			};
+
+			return Ok(vec![Page {
+				content: PageContent::text(markdown),
+				..Default::default()
+			}]);
+		}
+
+		Err(AidokuError::message("В ответе API нет страниц главы"))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::models::responses::ChapterResponse;
+	use aidoku_test::aidoku_test;
+	use serde_json::json;
+
+	fn test_context() -> Context {
+		Context {
+			api_url: "http://fake.api".to_string(),
+			base_url: "http://fake.base".to_string(),
+			site_id: 1,
+			cover_quality: "high".to_string(),
 		}
 	}
-}
 
-impl LibGroupImageChapter {
-	pub fn into_pages(self, ctx: &Context) -> Vec<Page> {
-		self.pages
-			.into_iter()
-			.map(|page| Page {
-				content: PageContent::url(format!(
-					"{}{}",
-					get_selected_image_server_url(ctx),
-					page.url
-				)),
-				..Default::default()
-			})
-			.collect()
+	fn error_message(result: aidoku::Result<Vec<Page>>) -> String {
+		match result {
+			Err(AidokuError::Message(message)) => message,
+			_ => String::new(),
+		}
 	}
-}
 
-impl LibGroupTextChapter {
-	pub fn into_pages(self, ctx: &Context) -> Vec<Page> {
-		let markdown = match self.content {
-			LibGroupContentType::Html(html) => convert_html_to_markdown(&html),
-			LibGroupContentType::Model(model) => {
-				convert_model_to_markdown(&model, &self.attachments, ctx)
+	#[aidoku_test]
+	fn restricted_chapter_parses_and_reports_lock() {
+		let json = r#"{
+			"data": {
+				"id": 123,
+				"volume": "1",
+				"number": "1",
+				"restricted_view": {
+					"is_open": false,
+					"price": 15,
+					"expired_at": "2026-12-30T21:00:00.000000Z",
+					"can_open_with_content_key": false
+				}
 			}
-		};
+		}"#;
 
-		vec![Page {
-			content: PageContent::text(markdown),
-			..Default::default()
-		}]
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+		let restricted = data.restricted_view.as_ref().expect("restricted view");
+
+		assert!(!restricted.is_open);
+		assert_eq!(restricted.price, Some(json!(15)));
+		assert_eq!(
+			restricted.expired_at.as_deref(),
+			Some("2026-12-30T21:00:00.000000Z")
+		);
+		assert_eq!(restricted.can_open_with_content_key, Some(false));
+
+		let message = error_message(data.into_pages(&test_context()));
+		assert!(message.contains("Глава платная/ранняя"));
+		assert!(message.contains("откроется"));
+		assert!(message.contains("2026-12-30T21:00:00.000000Z"));
+		assert!(message.contains("цена: 15"));
+	}
+
+	#[aidoku_test]
+	fn restricted_chapter_parses_with_null_price_and_no_expiry() {
+		let json = r#"{
+			"data": {
+				"restricted_view": {
+					"is_open": false,
+					"price": null
+				}
+			}
+		}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+		let restricted = data.restricted_view.as_ref().expect("restricted view");
+
+		assert_eq!(restricted.price, None);
+		assert_eq!(restricted.expired_at, None);
+		assert_eq!(restricted.can_open_with_content_key, None);
+
+		let message = error_message(data.into_pages(&test_context()));
+		assert_eq!(message, "Глава платная/ранняя: недоступна без покупки");
+	}
+
+	#[aidoku_test]
+	fn restricted_chapter_string_price_has_no_quotes() {
+		let json = r#"{
+			"data": {
+				"restricted_view": {
+					"is_open": false,
+					"price": "15"
+				}
+			}
+		}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+
+		let message = error_message(data.into_pages(&test_context()));
+		assert_eq!(
+			message,
+			"Глава платная/ранняя: недоступна без покупки (цена: 15)"
+		);
+	}
+
+	#[aidoku_test]
+	fn image_chapter_parses_pages() {
+		let json = r#"{
+			"data": {
+				"pages": [
+					{"url": "/1.jpg"},
+					{"url": "/2.jpg"}
+				]
+			}
+		}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+		let pages = data.pages.as_ref().expect("pages should parse");
+
+		assert_eq!(pages.len(), 2);
+		assert_eq!(pages[0].url, "/1.jpg");
+		assert_eq!(pages[1].url, "/2.jpg");
+		assert!(data.restricted_view.is_none());
+	}
+
+	#[aidoku_test]
+	fn html_text_chapter_converts_to_page() {
+		let json = r#"{
+			"data": {
+				"content": "<p>Hello</p>",
+				"attachments": []
+			}
+		}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+		assert!(data.content.is_some());
+
+		let pages = data.into_pages(&test_context()).unwrap();
+		assert_eq!(pages.len(), 1);
+	}
+
+	#[aidoku_test]
+	fn open_restricted_view_with_pages_parses() {
+		let json = r#"{
+			"data": {
+				"pages": [
+					{"url": "/1.jpg"}
+				],
+				"restricted_view": {
+					"is_open": true,
+					"price": 15
+				}
+			}
+		}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+		let restricted = data.restricted_view.as_ref().expect("restricted view");
+
+		assert!(restricted.is_open);
+		assert_eq!(restricted.price, Some(json!(15)));
+		assert_eq!(data.pages.as_ref().map(Vec::len), Some(1));
+	}
+
+	#[aidoku_test]
+	fn chapter_without_pages_or_content_errors() {
+		let json = r#"{"data": {}}"#;
+
+		let response: ChapterResponse = serde_json::from_str(json).unwrap();
+		let data = response.data.expect("data should parse");
+
+		let message = error_message(data.into_pages(&test_context()));
+		assert_eq!(message, "В ответе API нет страниц главы");
 	}
 }

@@ -157,7 +157,7 @@ pub trait Impl {
 			.parse_json::<ChapterResponse>()?
 			.data
 			.ok_or_else(|| AidokuError::message("Chapter is empty"))?
-			.into_pages(&ctx);
+			.into_pages(&ctx)?;
 
 		Ok(pages)
 	}
