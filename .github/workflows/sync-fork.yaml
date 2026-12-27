@@ -1,4 +1,4 @@
-name: Sync fork and publish libgroup
+name: Sync fork and publish sources
 on:
   schedule:
     - cron: "37 4 * * *"
@@ -32,6 +32,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --no-tags https://github.com/Aidoku-Community/sources.git main:refs/remotes/upstream/main
+          git fetch --no-tags --depth 1 https://github.com/Aidoku-Community/sources.git gh-pages:refs/remotes/upstream/gh-pages
 
           if ! git merge --no-edit -m "Merge Aidoku-Community/sources main" upstream/main; then
             files="$(git diff --name-only --diff-filter=U | paste -sd ' ')"
@@ -51,7 +52,7 @@ jobs:
           for id in $SOURCES; do
             file="sources/$id/res/source.json"
             ours="$(jq -e .info.version "$file")"
-            theirs="$(git show "upstream/main:$file" | jq -e .info.version)"
+            theirs="$(git show upstream/gh-pages:index.json | jq -e --arg id "$id" '.sources[] | select(.id == $id).version')"
             echo "$id: ours $ours, upstream $theirs"
             if (( ours <= theirs )); then
               echo "::error file=$file,title=Version is not above upstream::$id is $ours, upstream is $theirs. Nothing was pushed; set at least $((theirs + 1))."
@@ -67,41 +68,48 @@ jobs:
 
       - uses: ./.github/actions/install-aidoku-cli
 
-      - name: Build and verify
+      - name: Build and verify our packages
         run: |
-          packages=()
           for id in $SOURCES; do
             (cd "sources/$id" && aidoku package)
-            packages+=("sources/$id/package.aix")
+            aidoku verify "sources/$id/package.aix"
           done
-          aidoku verify "${packages[@]}"
-          aidoku build "${packages[@]}" --name "Bigspawn libgroup sources"
+
+      - name: Build the full source list
+        run: |
+          theirs="$RUNNER_TEMP/theirs"
+          git worktree add --detach "$theirs" upstream/gh-pages
+          for id in $SOURCES; do
+            rm "$theirs/sources/$id"-v*.aix
+            cp "sources/$id/package.aix" "$theirs/sources/$id.aix"
+          done
+          aidoku build "$theirs"/sources/*.aix --name "Bigspawn sources"
+
           # aidoku build skips unreadable packages without failing.
-          jq -e --arg ids "$SOURCES" '[.sources[].id] == ($ids | split(" "))' public/index.json
+          list() { jq -r --arg ours "$SOURCES" '.sources[] | if IN(.id; $ours | split(" ")[]) then .id else "\(.id) \(.version)" end' "$1" | sort; }
+          diff <(list "$theirs/index.json") <(list public/index.json)
 
       - name: Push main and the source list
         run: |
           list="$RUNNER_TEMP/list"
           git worktree add -B libgroup-repo "$list" origin/libgroup-repo
 
-          # Zip bytes may differ between equal builds, so compare the contents.
-          unpack() {
-            mkdir "$2"
-            cp "$1/index.json" "$2"
-            for package in "$1"/sources/*.aix; do
-              unzip -q "$package" -d "$2/$(basename "$package")"
-            done
-          }
-          unpack "$list" "$RUNNER_TEMP/old"
-          unpack public "$RUNNER_TEMP/new"
+          # Every upstream build repacks all packages; keeping equal ones saves 26 MB per commit.
+          contents() { unzip -v "$1" | awk '$8 ~ /^Payload\// { print $1, $7, $8 }' | sort; }
+          for package in public/sources/*.aix; do
+            old="$list/sources/$(basename "$package")"
+            if [[ -f "$old" && "$(contents "$old")" == "$(contents "$package")" ]]; then
+              cp "$old" "$package"
+            fi
+          done
 
-          if diff -rq "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"; then
+          git -C "$list" rm -rq .
+          cp -R public/. "$list"
+          git -C "$list" add -f .
+          if git -C "$list" diff --cached --quiet; then
             echo "The source list is unchanged."
           else
-            git -C "$list" rm -rq .
-            cp -R public/. "$list"
-            git -C "$list" add -f .
-            git -C "$list" commit -qm "Publish libgroup sources from $(git rev-parse --short HEAD)"
+            git -C "$list" commit -qm "Publish sources from $(git rev-parse --short HEAD)"
           fi
 
           git push --atomic origin HEAD:main libgroup-repo
