@@ -1,0 +1,107 @@
+name: Sync fork and publish libgroup
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SOURCES: ru.hentailib ru.mangalib ru.ranobelib ru.slashlib
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/Aidoku-Community/sources.git main:refs/remotes/upstream/main
+
+          if ! git merge --no-edit -m "Merge Aidoku-Community/sources main" upstream/main; then
+            files="$(git diff --name-only --diff-filter=U | paste -sd ' ')"
+            echo "::error title=Merge conflict::Nothing was pushed. Merge upstream main by hand. Conflicts: $files"
+            exit 1
+          fi
+
+          # GITHUB_TOKEN may not push workflow changes.
+          if ! git diff --quiet origin/main HEAD -- .github/workflows; then
+            echo "::error title=Upstream changed workflows::Nothing was pushed. Merge upstream main by hand and push it."
+            exit 1
+          fi
+
+      - name: Check versions
+        run: |
+          failed=0
+          for id in $SOURCES; do
+            file="sources/$id/res/source.json"
+            ours="$(jq -e .info.version "$file")"
+            theirs="$(git show "upstream/main:$file" | jq -e .info.version)"
+            echo "$id: ours $ours, upstream $theirs"
+            if (( ours <= theirs )); then
+              echo "::error file=$file,title=Version is not above upstream::$id is $ours, upstream is $theirs. Nothing was pushed; set at least $((theirs + 1))."
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.0"
+          targets: wasm32-unknown-unknown
+
+      - uses: ./.github/actions/install-aidoku-cli
+
+      - name: Build and verify
+        run: |
+          packages=()
+          for id in $SOURCES; do
+            (cd "sources/$id" && aidoku package)
+            packages+=("sources/$id/package.aix")
+          done
+          aidoku verify "${packages[@]}"
+          aidoku build "${packages[@]}" --name "Bigspawn libgroup sources"
+          # aidoku build skips unreadable packages without failing.
+          jq -e --arg ids "$SOURCES" '[.sources[].id] == ($ids | split(" "))' public/index.json
+
+      - name: Push main and the source list
+        run: |
+          list="$RUNNER_TEMP/list"
+          git worktree add -B libgroup-repo "$list" origin/libgroup-repo
+
+          # Zip bytes may differ between equal builds, so compare the contents.
+          unpack() {
+            mkdir "$2"
+            cp "$1/index.json" "$2"
+            for package in "$1"/sources/*.aix; do
+              unzip -q "$package" -d "$2/$(basename "$package")"
+            done
+          }
+          unpack "$list" "$RUNNER_TEMP/old"
+          unpack public "$RUNNER_TEMP/new"
+
+          if diff -rq "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"; then
+            echo "The source list is unchanged."
+          else
+            git -C "$list" rm -rq .
+            cp -R public/. "$list"
+            git -C "$list" add -f .
+            git -C "$list" commit -qm "Publish libgroup sources from $(git rev-parse --short HEAD)"
+          fi
+
+          git push --atomic origin HEAD:main libgroup-repo
