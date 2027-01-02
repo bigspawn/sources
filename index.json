@@ -524,9 +524,9 @@
     {
       "id": "en.lagoonscans",
       "name": "Lagoon Scans",
-      "version": 4,
-      "iconURL": "icons/en.lagoonscans-v4.png",
-      "downloadURL": "sources/en.lagoonscans-v4.aix",
+      "version": 5,
+      "iconURL": "icons/en.lagoonscans-v5.png",
+      "downloadURL": "sources/en.lagoonscans-v5.aix",
       "languages": [
         "en"
       ],
@@ -850,6 +850,19 @@
       "minAppVersion": "0.8.3"
     },
     {
+      "id": "en.mangatown",
+      "name": "MangaTown",
+      "version": 1,
+      "iconURL": "icons/en.mangatown-v1.png",
+      "downloadURL": "sources/en.mangatown-v1.aix",
+      "languages": [
+        "en"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://www.mangatown.com",
+      "minAppVersion": "0.7.1"
+    },
+    {
       "id": "en.manhuanext",
       "name": "ManhuaNext",
       "version": 1,
@@ -926,6 +939,19 @@
       "contentRating": 1,
       "baseURL": "https://mkissa.to",
       "minAppVersion": "0.8.4"
+    },
+    {
+      "id": "en.mythtoons",
+      "name": "Myth Toons",
+      "version": 1,
+      "iconURL": "icons/en.mythtoons-v1.png",
+      "downloadURL": "sources/en.mythtoons-v1.aix",
+      "languages": [
+        "en"
+      ],
+      "contentRating": 2,
+      "baseURL": "https://mythtoons.org",
+      "minAppVersion": "0.7.1"
     },
     {
       "id": "en.novelarchive",
@@ -1006,6 +1032,19 @@
       "minAppVersion": "0.8.3"
     },
     {
+      "id": "en.opheliascans",
+      "name": "Ophelia Scans",
+      "version": 1,
+      "iconURL": "icons/en.opheliascans-v1.png",
+      "downloadURL": "sources/en.opheliascans-v1.aix",
+      "languages": [
+        "en"
+      ],
+      "contentRating": 2,
+      "baseURL": "https://opheliascans.com",
+      "minAppVersion": "0.7.1"
+    },
+    {
       "id": "en.orionscans",
       "name": "Orion Scans",
       "version": 1,
@@ -1030,6 +1069,19 @@
       "contentRating": 2,
       "baseURL": "https://paradisescans.com",
       "minAppVersion": "0.7.1"
+    },
+    {
+      "id": "en.philiascans",
+      "name": "Philia Scans",
+      "version": 1,
+      "iconURL": "icons/en.philiascans-v1.png",
+      "downloadURL": "sources/en.philiascans-v1.aix",
+      "languages": [
+        "en"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://philiascans.org",
+      "minAppVersion": "0.8.4"
     },
     {
       "id": "en.qiscans",
@@ -2112,6 +2164,30 @@
       "minAppVersion": "0.7.2"
     },
     {
+      "id": "multi.comicfury",
+      "name": "ComicFury",
+      "version": 1,
+      "iconURL": "icons/multi.comicfury-v1.png",
+      "downloadURL": "sources/multi.comicfury-v1.aix",
+      "languages": [
+        "All",
+        "en",
+        "es",
+        "pt",
+        "de",
+        "fr",
+        "it",
+        "pl",
+        "ja",
+        "zh",
+        "ru",
+        "fi"
+      ],
+      "contentRating": 1,
+      "baseURL": "https://comicfury.com",
+      "minAppVersion": "0.8.0"
+    },
+    {
       "id": "multi.cubari",
       "name": "Cubari",
       "version": 1,
@@ -2358,9 +2434,9 @@
     {
       "id": "multi.mangadotnet",
       "name": "MangaDot",
-      "version": 11,
-      "iconURL": "icons/multi.mangadotnet-v11.png",
-      "downloadURL": "sources/multi.mangadotnet-v11.aix",
+      "version": 12,
+      "iconURL": "icons/multi.mangadotnet-v12.png",
+      "downloadURL": "sources/multi.mangadotnet-v12.aix",
       "languages": [
         "ar",
         "bg",
